@@ -4,9 +4,13 @@
 #include<iostream>
 
 // ------------------------------------------------------------
-// 哈希表（开放定址法 + 线性探测）的简化版，思路类似 unordered_map
-// 核心问题：两个不同的 key 算出的位置可能相同（哈希冲突）
-// 解决办法：位置被占了就按 +1、+2、+3... 往后找空位（线性探测）
+// 哈希表的两种实现，思路类似 unordered_map：
+//   1. open_addressing（开放定址法）：
+//      元素直接放进桶数组，冲突时按某种步长在表里找下一个空位
+//      支持线性探测 / 二次探测 / 双散列（当前启用的是双散列）
+//   2. link_addressing（链地址法 / 拉链法）：
+//      每个桶挂一条单链表，冲突的元素都挂到同一个桶的链表上
+// 核心问题：不同的 key 算出的位置可能相同（哈希冲突）
 // ------------------------------------------------------------
 
 // 每个槽位的三种状态：
@@ -33,6 +37,7 @@ namespace open_addressing
         State _state = EMPTY;   // 默认状态为空
     };
 
+    // 开放定址法哈希表：所有元素都直接存放在 _table 这个槽位数组里
     template<class K, class V>
     class HashTable
     {
@@ -40,11 +45,18 @@ namespace open_addressing
         // 构造函数：给桶数组一个初始大小（比如 10）
         // 不初始化的话 size() 为 0，第一次插入时 % 0 会直接崩溃
         HashTable(size_t n)
-            :_table(n)
-            , _n(0)
+            :_table(n)      // 桶数组开 n 个槽位，默认状态都是 EMPTY
+            , _n(0)         // 还没有有效元素
             {
 
             }
+
+        // 析构函数：槽位里的 HashData 是按值存在 vector 里的，
+        // vector 析构时会自动释放，不需要手动 delete 任何东西
+        ~HashTable()
+        {
+            // 桶数组是 vector，析构时会自动释放
+        }
 
         // 插入一个键值对
         // 返回 true：插入成功；返回 false：key 已存在，不允许重复
@@ -100,6 +112,9 @@ namespace open_addressing
                 // hashi = (i % 2 == 1) ? (hash0 + _table.size() - offset) % _table.size() : (hash0 + offset) % _table.size();
 
                 // 双散列
+                // 第二个哈希函数：h2(key) = key % (表大小 - 1) + 1
+                // 取值范围 1 ~ 表大小-1，保证步长不为 0、不会原地打转
+                // 第 i 次探测的位置 = (hash0 + i * hash2) % 表大小
                 size_t hash2 = kv.first % (_table.size() - 1) + 1;
                 hashi = (hash0 + i * hash2) % _table.size();
 
@@ -119,12 +134,15 @@ namespace open_addressing
         // 找不到 -> 返回 nullptr
         HashData<K, V>* Find(const K& key)
         {
+            // 和 Insert 一样：先算理想位置，再按同一种探测方式往后找
             size_t hash0 = key % _table.size();
-            size_t hashi = hash0;
-            size_t i = 1;
+            size_t hashi = hash0;   // 当前探测到的位置
+            size_t i = 1;           // 第几次探测
 
             // 注意循环条件是 state != EMPTY：
-            // 遇到 DELETE（墓碑）要继续往后找，只有真正的 EMPTY 才说明不存在
+            //   - EXIST 且 key 相同 -> 找到了
+            //   - DELETE（墓碑）-> 跳过，继续往后找
+            //   - 只有碰到真正的 EMPTY 才说明这个 key 不存在
             while (_table[hashi]._state != EMPTY)
             {
                 // 当前位置有有效数据且 key 相同 -> 找到了
@@ -143,6 +161,7 @@ namespace open_addressing
                 // hashi = (i % 2 == 1) ? (hash0 + _table.size() - offset) % _table.size() : (hash0 + offset) % _table.size();
 
                 // 双散列
+                // 这里的公式必须和 Insert 里的完全一样，只是 key 的变量名不同
                 size_t hash2 = key % (_table.size() - 1) + 1;
                 hashi = (hash0 + i * hash2) % _table.size();
 
@@ -153,7 +172,9 @@ namespace open_addressing
             return nullptr;
         }
 
-        // 删除 key
+        // 删除 key：
+        // 找到 -> 标记成 DELETE 墓碑，有效元素个数 -1，返回 true
+        // 找不到 -> 返回 false
         bool Erase(const K& key)
         {
             // 先查找，找不到就无法删除
@@ -164,13 +185,15 @@ namespace open_addressing
             }
 
             // 伪删除：不真正清除数据，只把状态改成 DELETE（墓碑）
-            // 原因：如果直接改回 EMPTY，就会截断线性探测链，后面的元素会查不到
+            // 原因：如果直接改回 EMPTY，就会截断探测链，后面的元素会查不到
             ret->_state = DELETE;
             _n--;                   // 有效元素个数 -1
             return true;
         }
 
         // 打印整个哈希表，方便观察每个槽位的位置和状态
+        // 输出格式：每行一个槽位 [下标] 状态  key -> value
+        // EXIST 显示键值对，DELETE 显示墓碑，EMPTY 显示空
         void Print() const
         {
             std::cout << "table size: " << _table.size()
@@ -196,55 +219,89 @@ namespace open_addressing
         }
 
     private:
-        std::vector<HashData<K, V>> _table; // 桶数组（哈希表本体）
-        size_t _n = 0;                      //数（状态为数（状态为 EXIST 的个数）
+        std::vector<HashData<K, V>> _table; // 桶数组（哈希表本体），每个元素是一个槽位
+        size_t _n = 0;                      // 有效元素个数（状态为 EXIST 的个数，DELETE 不算）
     }; 
 }
 
 //-----------------------------链地址法------------------------------
+// 思路：桶数组里每个位置不放元素本身，而是放一条单链表的头指针
+// 冲突的 key 都挂到同一个桶的链表上（拉链法）
+//   插入：算桶号 -> 挂到链表头部（头插法）
+//   查找：算桶号 -> 遍历该桶的链表比较 key
+//   删除：在链表里找到节点，让前一个节点跳过它，再 delete
+// 优点：不需要墓碑，删除简单，负载因子可以超过 1
 namespace link_addressing
 {
     // 链表节点：存键值对 + 指向同一个桶里的下一个节点
     template<class K, class V>
     struct HashNode
     {
-        std::pair<K, V> _kv;
-        HashNode<K, V>* _next;
+        std::pair<K, V> _kv;   // 键值对
+        HashNode<K, V>* _next; // 同一个桶里下一个节点的指针
         HashNode(const std::pair<K, V>& kv)
             :_kv(kv)
-            , _next(nullptr)
+            , _next(nullptr)   // 新节点默认接在链尾，next 为空
         {
 
         }
     };
 
+    // 链地址法哈希表：_tables 是一排桶，每个桶存一条单链表的头指针
     template<class K, class V>
     class HashTable
     {
-        typedef HashNode<K, V> Node;
+        typedef HashNode<K, V> Node;   // Node 就是链表节点，写起来短一点
     public:
         HashTable(size_t size)
-            :_tables(size)
-            , _n(0)
+            :_tables(size)   // 开 size 个桶，每个桶初始为空链表(nullptr)
+            , _n(0)          // 还没有元素
         {
 
         }
 
+        // 析构：一条条链表挨个 delete 所有节点，防止内存泄漏
+        ~HashTable()
+        {
+           for (size_t i = 0; i < _tables.size(); ++i)
+           {
+               Node* cur = _tables[i];
+               while (cur)
+               {
+                   Node* next = cur->_next;  // 先记住下一个节点，删掉 cur 后才找得到
+                   delete cur;
+                   cur = next;
+               }
+               _tables[i] = nullptr;
+           }
+        }
+
+        // 插入 kv：
+        // 返回 true 表示插入成功；返回 false 表示 key 已存在
         bool Insert(const std::pair<K, V>& kv)
         {
-            // 负载因子控制到 1，满了就扩容
+            // 先查一下 key 是否已经存在，存在就不能重复插
+            if(Find(kv.first) != nullptr)
+            {
+                return false;   // 去重
+            }
+
+            // 负载因子控制到 1：元素个数 == 桶的个数时扩容
+            // （链地址法一个桶可以挂多个节点，所以负载因子可以到 1）
             if (_n == _tables.size())
             {
                 // 新建两倍大的表，把旧节点重新计算位置挂到新表
                 // （直接复用旧节点，不用 new 新的，也不会泄漏旧节点）
                 HashTable<K, V> newTable(_tables.size() * 2);
 
+                // 遍历旧表的每一个桶（每条链表），把节点一个个搬到新表
                 for (size_t i = 0; i < _tables.size(); ++i)
                 {
                     Node* cur = _tables[i];
                     while (cur)
                     {
                         Node* next = cur->_next;   // 先保存旧链的下一个节点
+                        // 桶变多了，节点要按新表大小重新算桶号
                         size_t hashi = cur->_kv.first % newTable._tables.size();
                         cur->_next = newTable._tables[hashi]; // 头插到新表对应桶
                         newTable._tables[hashi] = cur;
@@ -257,9 +314,10 @@ namespace link_addressing
                 _tables.swap(newTable._tables);
             }
 
+            // 算这个 key 应该在哪个桶
             size_t hashi = kv.first % _tables.size();
 
-            // 先检查该桶的链表里 key 是否已存在
+            // 再检查该桶的链表里 key 是否已存在（去重）
             Node* cur = _tables[hashi];
             while (cur)
             {
@@ -278,7 +336,59 @@ namespace link_addressing
             return true;
         }
 
+        // 查找 key：
+        // 找到 -> 返回对应节点的指针；找不到 -> 返回 nullptr
+        Node* Find(const K& key)
+        {
+            // 先算桶号，再顺着这个桶的链表往下找
+            size_t hashi = key % _tables.size();
+            Node* cur = _tables[hashi];
+            while (cur)
+            {
+                if (cur->_kv.first == key)
+                {
+                    return cur;   // 找到了
+                }
+                cur = cur->_next; // 继续往链表后面找
+            }
+            return nullptr;       // 整条链表找完了也没有
+        }
+
+        // 删除 key：
+        // 找到 -> 在链表里把它摘下来并 delete，返回 true
+        // 找不到 -> 返回 false
+        bool Erase(const K& key)
+        {
+            // 先算桶号，再从该桶的链表头开始遍历
+            // 单链表删除节点需要知道前一个节点，所以用 prev 记录 cur 的前驱
+            size_t hashi = key % _tables.size();
+            Node* cur = _tables[hashi];
+            Node* prev = nullptr;
+            while (cur)
+            {
+                if (cur->_kv.first == key)
+                {
+                    // 删除节点：让前一个节点跳过 cur，指向 cur 后面
+                    if (prev == nullptr)
+                    {
+                        _tables[hashi] = cur->_next;   // 删除头节点：桶指针直接指向第二个节点
+                    }
+                    else
+                    {
+                        prev->_next = cur->_next;      // 删除中间/尾部节点：prev 跳过 cur
+                    }
+                    delete cur;   // 释放节点内存
+                    --_n;         // 有效元素个数 -1
+                    return true;
+                }
+                prev = cur;       // 记录前驱，继续往后走
+                cur = cur->_next;
+            }
+            return false;   // 没找到
+        }
+
         // 打印每个桶里的链表
+        // 输出格式：每行一个桶 [桶号] 链表中的节点 key -> value ...
         void Print() const
         {
             std::cout << "table size: " << _tables.size()
@@ -297,7 +407,7 @@ namespace link_addressing
         }
 
     private:
-        std::vector<Node*> _tables;   // 桶数组，每个桶挂一条单链表
-        size_t _n;                    // 有效元素个数
+        std::vector<Node*> _tables;   // 桶数组，每个桶存一条单链表的头指针（空桶存 nullptr）
+        size_t _n;                    // 有效元素个数（所有链表里的节点总数）
     };
 }

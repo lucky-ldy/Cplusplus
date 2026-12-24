@@ -217,7 +217,7 @@ int test_set2()
 // 同属开放定址法：删除要用墓碑，负载因子要 < 1。
 
 
-//---------------------------------链地址法--------------------------------
+//--------------------------------链地址法--------------------------------
 
 // ===== 链地址法演示 =====
 // 思路：每个桶不直接存元素，而是挂一条链表；冲突的元素都挂到同一个桶的链表里
@@ -262,6 +262,7 @@ int main()
 	}
 
 	ht.Print();
+	cout << endl;
 
 	int b[] = { 19, 30, 5, 36, 13, 20, 21, 12 ,24 , 96};
 	link_addressing::HashTable<int, int> ht2(11);
@@ -269,7 +270,18 @@ int main()
 	{
 		ht2.Insert({ e, e });
 	}
-	ht2.Print();
+	ht2.Print(); 
+	cout << endl;
 
+	cout << "Find 30 ? " << ht2.Find(30)  << endl;
+	ht2.Erase(30);
+	cout << "Erase 30 ? " << ht2.Find(30)  << endl;
+	ht2.Print();
+	cout << endl;
+
+	cout << "Find 24 ? " << ht2.Find(24)  << endl;
+	ht2.Erase(24);
+	cout << "Erase 24 ? " << ht2.Find(24)  << endl;
+	ht2.Print();
 	return 0;  
 }  
