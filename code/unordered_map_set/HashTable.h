@@ -2,6 +2,7 @@
 #include<vector>
 #include<utility>
 #include<iostream>
+#include<string>
 
 // ------------------------------------------------------------
 // 哈希表的两种实现，思路类似 unordered_map：
@@ -12,6 +13,31 @@
 //      每个桶挂一条单链表，冲突的元素都挂到同一个桶的链表上
 // 核心问题：不同的 key 算出的位置可能相同（哈希冲突）
 // ------------------------------------------------------------
+
+// 哈希函数仿函数：把 key 转成一个整数，用来算桶号
+template<class K>
+struct HashFunc
+{
+    size_t operator()(const K& key) const
+    {
+        return (size_t)key;   // 整数类型的 key 直接转成 size_t
+    }
+};
+
+// 对 string 做特化：把字符逐个累加成一个整数哈希值
+template<>
+struct HashFunc<std::string>
+{
+    size_t operator()(const std::string& s) const
+    {
+        size_t hash = 0;
+        for (char c : s)
+        {
+            hash = hash * 131 + c;   // 131 是常用的小质数底
+        }
+        return hash;
+    }
+};
 
 // 每个槽位的三种状态：
 // EXIST  : 这里存着有效数据
@@ -231,29 +257,165 @@ namespace open_addressing
 //   查找：算桶号 -> 遍历该桶的链表比较 key
 //   删除：在链表里找到节点，让前一个节点跳过它，再 delete
 // 优点：不需要墓碑，删除简单，负载因子可以超过 1
+//
+// 泛化后的模板参数：
+//   K         : key 的类型（Find / Erase 用它查找、去重）
+//   V         : 表里真正存的数据类型
+//               map 存 pair<K, T>，set 直接存 K
+//   KeyofType : 仿函数，负责从 V 数据里取出 key
+//   Hash      : 仿函数，负责把 key 转成整数哈希值，默认 HashFunc<K>
 namespace link_addressing
 {
-    // 链表节点：存键值对 + 指向同一个桶里的下一个节点
-    template<class K, class V>
+    // 打印数据的小工具：普通类型直接输出，pair 输出 first -> second
+    template<class T>
+    void PrintData(const T& data)
+    {
+        std::cout << data;
+    }
+
+    template<class A, class B>
+    void PrintData(const std::pair<A, B>& data)
+    {
+        std::cout << data.first << " -> " << data.second;
+    }
+
+    // 链表节点：存数据 + 指向同一个桶里的下一个节点
+    template<class T>
     struct HashNode
     {
-        std::pair<K, V> _kv;   // 键值对
-        HashNode<K, V>* _next; // 同一个桶里下一个节点的指针
-        HashNode(const std::pair<K, V>& kv)
-            :_kv(kv)
-            , _next(nullptr)   // 新节点默认接在链尾，next 为空
+        T _data;                 // 存的数据（map 是 pair<K, V>，set 是 K）
+        HashNode<T>* _next;      // 同一个桶里下一个节点的指针
+        HashNode(const T& data)
+            :_data(data)
+            , _next(nullptr)     // 新节点默认接在链尾，next 为空
         {
 
         }
     };
 
+
+    // 前向声明：迭代器里要用到 HashTable 类型，先声明一下
+    template<class K, class T, class KeyofType, class Hash>
+    class HashTable;
+
+    // 哈希表迭代器：链地址法的迭代器要跨桶走链表
+    // 它同时持有「当前节点指针」和「指向哈希表的指针」
+    template<class T, class K, class KeyofType, class Hash = HashFunc<K>>
+    struct HashTableiterator
+    {
+        typedef HashNode<T> Node;
+        typedef HashTable<K, T, KeyofType, Hash> Table;   // 所遍历的哈希表类型
+        typedef HashTableiterator<T, K, KeyofType, Hash> Self;
+
+        Node* _node;   // 当前指向的节点
+        Table* _ht;    // 当前遍历的哈希表
+
+        HashTableiterator(Node* node, Table* ht)
+        :_node(node)
+        ,_ht(ht)
+        {
+
+        }
+
+        // 前置 ++：先走到链表的下一个节点；
+        // 如果链表走完了，就在哈希表里往后找下一个非空的桶
+        Self& operator++()
+        {
+            if (_node->_next)
+            {
+                _node = _node->_next;
+            }
+            else
+            {
+                KeyofType koft;
+                Hash hash;
+                size_t hashi = hash(koft(_node->_data)) % _ht->_tables.size();
+                ++hashi;   // 当前桶走完了，从下一个桶开始找
+                while (hashi < _ht->_tables.size() && _ht->_tables[hashi] == nullptr)
+                {
+                    ++hashi;
+                }
+
+                if (hashi == _ht->_tables.size())
+                {
+                    _node = nullptr;   // 后面没桶了 -> 变成 end()
+                }
+                else
+                {
+                    _node = _ht->_tables[hashi];
+                }
+            }
+            return *this;
+        }
+
+        // 后置 ++：it++ 用，返回自增前的自己
+        Self operator++(int)
+        {
+            Self tmp(*this);
+            ++(*this);
+            return tmp;
+        }
+
+        // 解引用：返回节点里存的数据（map 是 pair，set 是 key）
+        T& operator*() const
+        {
+            return _node->_data;
+        }
+
+        // 箭头：支持 it->first / it->second 这种访问
+        T* operator->() const
+        {
+            return &_node->_data;
+        }
+
+        // 比较两个迭代器是否指向同一个节点
+        bool operator!=(const Self& other) const
+        {
+            return _node != other._node;
+        }
+
+        bool operator==(const Self& other) const
+        {
+            return _node == other._node;
+        }
+    };
+
     // 链地址法哈希表：_tables 是一排桶，每个桶存一条单链表的头指针
-    template<class K, class V>
+    template<class K, class T, class KeyofType, class Hash = HashFunc<K>>
     class HashTable
     {
-        typedef HashNode<K, V> Node;   // Node 就是链表节点，写起来短一点
+        typedef HashNode<T> Node;   // Node 就是链表节点，节点里存的是 T 类型数据
     public:
-        HashTable(size_t size)
+
+        // 迭代器类型：供 begin()/end() 及外层容器（unordered_map/set）使用
+        typedef HashTableiterator<T, K, KeyofType, Hash> iterator;
+
+        // 迭代器要访问私有的 _tables，声明成友元
+        friend struct HashTableiterator<T, K, KeyofType, Hash>;
+
+        // begin()：找到第一个非空桶，从它的链表头开始
+        iterator begin()
+        {
+            // 从头开始找第一个非空的桶，从它的链表头开始遍历
+            for (size_t i = 0; i < _tables.size(); ++i)
+            {
+                if (_tables[i] != nullptr)
+                {
+                    return iterator(_tables[i], this);
+                }
+            }
+            return end();
+        }
+
+        // end()：用空节点 nullptr 表示「遍历结束」
+        iterator end()
+        {
+            return iterator(nullptr, this);
+        }
+
+        // 构造函数：桶的个数不传时默认开 10 个
+        // （unordered_map / unordered_set 里默认构造 _ht 时要用到默认参数）
+        HashTable(size_t size = 10)
             :_tables(size)   // 开 size 个桶，每个桶初始为空链表(nullptr)
             , _n(0)          // 还没有元素
         {
@@ -276,12 +438,15 @@ namespace link_addressing
            }
         }
 
-        // 插入 kv：
-        // 返回 true 表示插入成功；返回 false 表示 key 已存在
-        bool Insert(const std::pair<K, V>& kv)
+        // 插入数据 data：
+        // 返回 true 表示插入成功；返回 false 表示这个 key 已存在
+        bool Insert(const T& data)
         {
-            // 先查一下 key 是否已经存在，存在就不能重复插
-            if(Find(kv.first) != nullptr)
+            KeyofType koft;   // 从数据里取出 key 的仿函数对象
+            Hash hash;        // 计算 key 哈希值的仿函数对象
+
+            // 先用取出的 key 查一下是否已经存在，存在就不能重复插
+            if(Find(koft(data)) != nullptr)
             {
                 return false;   // 去重
             }
@@ -292,7 +457,7 @@ namespace link_addressing
             {
                 // 新建两倍大的表，把旧节点重新计算位置挂到新表
                 // （直接复用旧节点，不用 new 新的，也不会泄漏旧节点）
-                HashTable<K, V> newTable(_tables.size() * 2);
+                HashTable<K, T, KeyofType, Hash> newTable(_tables.size() * 2);
 
                 // 遍历旧表的每一个桶（每条链表），把节点一个个搬到新表
                 for (size_t i = 0; i < _tables.size(); ++i)
@@ -302,7 +467,7 @@ namespace link_addressing
                     {
                         Node* next = cur->_next;   // 先保存旧链的下一个节点
                         // 桶变多了，节点要按新表大小重新算桶号
-                        size_t hashi = cur->_kv.first % newTable._tables.size();
+                        size_t hashi = hash(koft(cur->_data)) % newTable._tables.size();
                         cur->_next = newTable._tables[hashi]; // 头插到新表对应桶
                         newTable._tables[hashi] = cur;
                         ++newTable._n;
@@ -315,13 +480,13 @@ namespace link_addressing
             }
 
             // 算这个 key 应该在哪个桶
-            size_t hashi = kv.first % _tables.size();
+            size_t hashi = hash(koft(data)) % _tables.size();
 
             // 再检查该桶的链表里 key 是否已存在（去重）
             Node* cur = _tables[hashi];
             while (cur)
             {
-                if (cur->_kv.first == kv.first)
+                if (koft(cur->_data) == koft(data))
                 {
                     return false;   // 去重
                 }
@@ -329,7 +494,7 @@ namespace link_addressing
             }
 
             // 头插法：新节点挂到该桶链表的最前面
-            Node* newnode = new Node(kv);
+            Node* newnode = new Node(data);
             newnode->_next = _tables[hashi];
             _tables[hashi] = newnode;
             ++_n;
@@ -340,12 +505,14 @@ namespace link_addressing
         // 找到 -> 返回对应节点的指针；找不到 -> 返回 nullptr
         Node* Find(const K& key)
         {
+            KeyofType koft;
+            Hash hash;
             // 先算桶号，再顺着这个桶的链表往下找
-            size_t hashi = key % _tables.size();
+            size_t hashi = hash(key) % _tables.size();
             Node* cur = _tables[hashi];
             while (cur)
             {
-                if (cur->_kv.first == key)
+                if (koft(cur->_data) == key)
                 {
                     return cur;   // 找到了
                 }
@@ -359,14 +526,16 @@ namespace link_addressing
         // 找不到 -> 返回 false
         bool Erase(const K& key)
         {
+            KeyofType koft;
+            Hash hash;
             // 先算桶号，再从该桶的链表头开始遍历
             // 单链表删除节点需要知道前一个节点，所以用 prev 记录 cur 的前驱
-            size_t hashi = key % _tables.size();
+            size_t hashi = hash(key) % _tables.size();
             Node* cur = _tables[hashi];
             Node* prev = nullptr;
             while (cur)
             {
-                if (cur->_kv.first == key)
+                if (koft(cur->_data) == key)
                 {
                     // 删除节点：让前一个节点跳过 cur，指向 cur 后面
                     if (prev == nullptr)
@@ -388,7 +557,7 @@ namespace link_addressing
         }
 
         // 打印每个桶里的链表
-        // 输出格式：每行一个桶 [桶号] 链表中的节点 key -> value ...
+        // 输出格式：每行一个桶 [桶号] 链表中的数据 ...
         void Print() const
         {
             std::cout << "table size: " << _tables.size()
@@ -399,7 +568,8 @@ namespace link_addressing
                 Node* cur = _tables[i];
                 while (cur)
                 {
-                    std::cout << cur->_kv.first << " -> " << cur->_kv.second << " ";
+                    PrintData(cur->_data);
+                    std::cout << " ";
                     cur = cur->_next;
                 }
                 std::cout << std::endl;

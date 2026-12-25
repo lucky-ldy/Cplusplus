@@ -252,36 +252,86 @@ int test_set2()
 #include "HashTable.h"	
 
 
+// KeyofType functor: get key from data
+struct MapKeyofT
+{
+	const int& operator()(const pair<int, int>& kv) const
+	{
+		return kv.first;
+	}
+};
+
+// int main()
+// {
+// 	int a[] = { 19, 30, 5, 36, 13, 20, 21, 12 };
+// 	open_addressing::HashTable<int, int> ht(11);
+// 	for(auto e : a)
+// 	{
+// 		ht.Insert({ e, e });
+// 	}
+
+// 	ht.Print();
+// 	cout << endl;
+
+// 	int b[] = { 19, 30, 5, 36, 13, 20, 21, 12 ,24 , 96};
+// 	link_addressing::HashTable<int, pair<int, int>, MapKeyofT> ht2(11);
+// 	for(auto e : b)
+// 	{
+// 		ht2.Insert({ e, e });
+// 	}
+// 	ht2.Print(); 
+// 	cout << endl;
+
+// 	cout << "Find 30 ? " << ht2.Find(30)  << endl;
+// 	ht2.Erase(30);
+// 	cout << "Erase 30 ? " << ht2.Find(30)  << endl;
+// 	ht2.Print();
+// 	cout << endl;
+
+// 	cout << "Find 24 ? " << ht2.Find(24)  << endl;
+// 	ht2.Erase(24);
+// 	cout << "Erase 24 ? " << ht2.Find(24)  << endl;
+// 	ht2.Print();
+// 	return 0;  
+// }  
+
+#include "unordered_map.h"
+#include "unordered_set.h"
+
 int main()
 {
-	int a[] = { 19, 30, 5, 36, 13, 20, 21, 12 };
-	open_addressing::HashTable<int, int> ht(11);
-	for(auto e : a)
+	// ===== 测试 unordered_set：插入、打印、删除、迭代器遍历 =====
+	ldy::unordered_set<int> us;
+	us.insert(1);
+	us.insert(2);
+	us.insert(3);
+	us.Print();
+	cout << endl;
+	// 删除 key = 1 的元素
+	us.erase(1);
+
+	// 用迭代器遍历 set（1 已删掉，应输出 2、3），*it 取到的就是 key
+	ldy::unordered_set<int>::iterator it = us.begin();
+	while(it != us.end())
 	{
-		ht.Insert({ e, e });
+		cout << *it << endl;
+		it++;
 	}
 
-	ht.Print();
+	// ===== 测试 unordered_map：插入、打印、迭代器遍历 =====
+	ldy::unordered_map<int, int> um;
+	um.insert({ 1, 1 });
+	um.insert({ 2, 2 });
+	um.insert({ 3, 3 });
+	um.Print();
 	cout << endl;
 
-	int b[] = { 19, 30, 5, 36, 13, 20, 21, 12 ,24 , 96};
-	link_addressing::HashTable<int, int> ht2(11);
-	for(auto e : b)
+	// 用迭代器遍历 map：it2->first 是 key，it2->second 是 value
+	ldy::unordered_map<int, int>::iterator it2 = um.begin();
+	while(it2 != um.end())
 	{
-		ht2.Insert({ e, e });
-	}
-	ht2.Print(); 
-	cout << endl;
-
-	cout << "Find 30 ? " << ht2.Find(30)  << endl;
-	ht2.Erase(30);
-	cout << "Erase 30 ? " << ht2.Find(30)  << endl;
-	ht2.Print();
-	cout << endl;
-
-	cout << "Find 24 ? " << ht2.Find(24)  << endl;
-	ht2.Erase(24);
-	cout << "Erase 24 ? " << ht2.Find(24)  << endl;
-	ht2.Print();
-	return 0;  
-}  
+		cout << it2->first << endl;
+		it2++;
+	}	
+	return 0; 
+}
