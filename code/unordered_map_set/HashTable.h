@@ -305,7 +305,8 @@ namespace link_addressing
     {
         typedef HashNode<T> Node;
         typedef HashTable<K, T, KeyofType, Hash> Table;   // 所遍历的哈希表类型
-        typedef HashTableiterator<T, K, KeyofType, Hash> Self;
+        typedef HashTableiterator<T, K, KeyofType, Hash> Self;          // 自身类型
+        typedef const HashTableiterator<T, K, KeyofType, Hash> ConstSelf; // const 限定的自身类型
 
         Node* _node;   // 当前指向的节点
         Table* _ht;    // 当前遍历的哈希表
@@ -368,12 +369,95 @@ namespace link_addressing
             return &_node->_data;
         }
 
-        // 比较两个迭代器是否指向同一个节点
+        // 判断两个迭代器是否不相等（指向不同节点）
         bool operator!=(const Self& other) const
         {
             return _node != other._node;
         }
 
+        // 判断两个迭代器是否相等（指向同一节点）
+        bool operator==(const Self& other) const
+        {
+            return _node == other._node;
+        }
+    };
+
+    // const 迭代器：只能读，不能通过它修改数据
+    // 节点指针和哈希表指针都带 const，解引用返回 const T&
+    template<class T, class K, class KeyofType, class Hash = HashFunc<K>>
+    struct HashTableconst_iterator
+    {
+        typedef HashNode<T> Node;
+        typedef HashTable<K, T, KeyofType, Hash> Table;   // 所遍历的哈希表类型
+        typedef HashTableconst_iterator<T, K, KeyofType, Hash> Self;
+
+        const Node* _node;   // 当前指向的节点（只读）
+        const Table* _ht;    // 当前遍历的哈希表（只读）
+
+        HashTableconst_iterator(const Node* node, const Table* ht)
+        :_node(node)
+        ,_ht(ht)
+        {
+
+        }
+
+        // 前置 ++：和普通迭代器一样，先走链表下一个节点，走完找下一个非空桶
+        Self& operator++()
+        {
+            if (_node->_next)
+            {
+                _node = _node->_next;
+            }
+            else
+            {
+                KeyofType koft;
+                Hash hash;
+                size_t hashi = hash(koft(_node->_data)) % _ht->_tables.size();
+                ++hashi;   // 当前桶走完了，从下一个桶开始找
+                while (hashi < _ht->_tables.size() && _ht->_tables[hashi] == nullptr)
+                {
+                    ++hashi;
+                }
+
+                if (hashi == _ht->_tables.size())
+                {
+                    _node = nullptr;   // 后面没桶了 -> 变成 const_end()
+                }
+                else
+                {
+                    _node = _ht->_tables[hashi];
+                }
+            }
+            return *this;
+        }
+
+        // 后置 ++：it++ 用，返回自增前的自己
+        Self operator++(int)
+        {
+            Self tmp(*this);
+            ++(*this);
+            return tmp;
+        }
+
+        // 解引用：只能读，返回 const 引用
+        const T& operator*() const
+        {
+            return _node->_data;
+        }
+
+        // 箭头：支持 it->first / it->second 这种只读访问
+        const T* operator->() const
+        {
+            return &_node->_data;
+        }
+
+        // 判断两个迭代器是否不相等（指向不同节点）
+        bool operator!=(const Self& other) const
+        {
+            return _node != other._node;
+        }
+
+        // 判断两个迭代器是否相等（指向同一节点）
         bool operator==(const Self& other) const
         {
             return _node == other._node;
@@ -389,9 +473,11 @@ namespace link_addressing
 
         // 迭代器类型：供 begin()/end() 及外层容器（unordered_map/set）使用
         typedef HashTableiterator<T, K, KeyofType, Hash> iterator;
+        typedef HashTableconst_iterator<T, K, KeyofType, Hash> const_iterator;
 
         // 迭代器要访问私有的 _tables，声明成友元
         friend struct HashTableiterator<T, K, KeyofType, Hash>;
+        friend struct HashTableconst_iterator<T, K, KeyofType, Hash>;
 
         // begin()：找到第一个非空桶，从它的链表头开始
         iterator begin()
@@ -411,6 +497,25 @@ namespace link_addressing
         iterator end()
         {
             return iterator(nullptr, this);
+        }
+
+        // const_begin()：const 版本，找到第一个非空桶，返回只读迭代器
+        const_iterator const_begin() const
+        {
+            for (size_t i = 0; i < _tables.size(); ++i)
+            {
+                if (_tables[i] != nullptr)
+                {
+                    return const_iterator(_tables[i], this);
+                }
+            }
+            return const_end();
+        }
+
+        // const_end()：const 版本的末尾（空节点 nullptr）
+        const_iterator const_end() const
+        {
+            return const_iterator(nullptr, this);
         }
 
         // 构造函数：桶的个数不传时默认开 10 个
@@ -439,16 +544,19 @@ namespace link_addressing
         }
 
         // 插入数据 data：
-        // 返回 true 表示插入成功；返回 false 表示这个 key 已存在
-        bool Insert(const T& data)
+        // 返回 std::pair<迭代器, bool>：
+        //   bool 为 true  表示插入成功，迭代器指向新插入的节点
+        //   bool 为 false 表示 key 已存在，迭代器指向已经存在的节点
+        std::pair<iterator, bool> Insert(const T& data)
         {
             KeyofType koft;   // 从数据里取出 key 的仿函数对象
             Hash hash;        // 计算 key 哈希值的仿函数对象
 
             // 先用取出的 key 查一下是否已经存在，存在就不能重复插
-            if(Find(koft(data)) != nullptr)
+            Node* existing = Find(koft(data));
+            if(existing != nullptr)
             {
-                return false;   // 去重
+                return { iterator(existing, this), false };   // 去重，返回已存在的节点
             }
 
             // 负载因子控制到 1：元素个数 == 桶的个数时扩容
@@ -488,7 +596,7 @@ namespace link_addressing
             {
                 if (koft(cur->_data) == koft(data))
                 {
-                    return false;   // 去重
+                    return { iterator(cur, this), false };   // 去重，返回已存在的节点
                 }
                 cur = cur->_next;
             }
@@ -498,7 +606,7 @@ namespace link_addressing
             newnode->_next = _tables[hashi];
             _tables[hashi] = newnode;
             ++_n;
-            return true;
+            return { iterator(newnode, this), true };
         }
 
         // 查找 key：

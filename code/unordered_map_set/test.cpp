@@ -298,6 +298,8 @@ struct MapKeyofT
 #include "unordered_map.h"
 #include "unordered_set.h"
 
+
+
 int main()
 {
 	// ===== 测试 unordered_set：插入、打印、删除、迭代器遍历 =====
@@ -330,8 +332,15 @@ int main()
 	ldy::unordered_map<int, int>::iterator it2 = um.begin();
 	while(it2 != um.end())
 	{
-		cout << it2->first << endl;
+		// cout << it2->first << endl;
+		// it2++;
+		//key 不能改变，只能改变 value 
+		it2->second++;
+		cout << it2->first << ":" << it2->second << endl;
 		it2++;
 	}	
+	cout << endl;
+
+
 	return 0; 
 }
